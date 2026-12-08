@@ -1,0 +1,17 @@
+# Videos and recordings never go in git (privacy, size). Share them through Drive or S3.
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.avi
+*.mkv
+*.webm
+
+# Python caches
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+
+# Model files stay out of git until the model-file decision (AGENTS.md §5)
+ml/remori_objects_v2/
