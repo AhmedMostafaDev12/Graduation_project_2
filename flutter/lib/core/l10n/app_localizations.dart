@@ -116,11 +116,29 @@ abstract class AppLocalizations {
   /// **'Or type your question here'**
   String get askQuestionHint;
 
-  /// No description provided for @askPending.
+  /// No description provided for @askListening.
   ///
   /// In en, this message translates to:
-  /// **'Recording questions and receiving answers will be available in Phase 2.'**
-  String get askPending;
+  /// **'I’m listening… tap when you’re done'**
+  String get askListening;
+
+  /// No description provided for @askThinking.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking through your memories…'**
+  String get askThinking;
+
+  /// No description provided for @askFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'I couldn’t look right now. Please try again in a little while.'**
+  String get askFailed;
+
+  /// No description provided for @askNoMic.
+  ///
+  /// In en, this message translates to:
+  /// **'The microphone isn’t available. You can type your question.'**
+  String get askNoMic;
 
   /// No description provided for @authConfigurationError.
   ///
