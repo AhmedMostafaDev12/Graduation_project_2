@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     # AI models by profile: production | small | stub (docs/AI_LAYER.md §6, spec D37).
     # Stays "stub" until the real clients exist (Phase 7.1 on).
     ai_profile: str = "stub"
+    # How /assist answers (spec D45). "lazy": the lazy reply (ai/rag/lazy_reply.py, the research
+    # method) looks at the kept photos and what was said when the question comes; only
+    # documents and medication photos are reviewed as they arrive. "agent": the /assist agent
+    # over reviewed memories (D39), with every kept photo reviewed as it arrives (D20).
+    answer_mode: str = "lazy"
     # Optional per-capability overrides, e.g. AI_LLM=fake
     ai_stt: str | None = None
     ai_text_embedder: str | None = None

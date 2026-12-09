@@ -279,8 +279,12 @@ def journal(db: Session, access: PatientAccess, day: date | None) -> JournalOut:
             transcript_text=e.transcript_text,
             language=e.language,
             rendered_text=e.rendered_text,
-            # face vectors are for the clustering worker, not for people
-            metadata={k: v for k, v in e.metadata_.items() if k != "unknown_embedding"},
+            # face and frame vectors are for the workers and the lazy reply, not for people
+            metadata={
+                k: v
+                for k, v in e.metadata_.items()
+                if k not in ("unknown_embedding", "frame_vector")
+            },
             media=media[e.id],
             document=documents.get(e.id),
         )

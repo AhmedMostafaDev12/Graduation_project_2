@@ -40,7 +40,7 @@ from app.models import (
     ObjectSighting,
     Place,
 )
-from app.services import retention_service, review_service
+from app.services import embedding_service, retention_service, review_service
 from app.workers.tasks import review as review_tasks
 from tests.conftest import create_patient, image_bytes, register_and_login
 
@@ -376,6 +376,9 @@ def test_a_temporary_failure_writes_nothing(
 def test_backfill_reviews_photos_left_pending(
     client, worker_session, fake_s3, monkeypatch
 ):
+    monkeypatch.setattr(
+        review_service.settings, "answer_mode", "agent"
+    )  # D20: every photo
     _use(monkeypatch, ScriptedVision(_result()))
     _, _, old, _ = _photo(
         client,
@@ -595,3 +598,54 @@ def test_a_discarded_photo_leaves_no_memory(
             ).first()
             is None
         )
+
+
+# ----- with the lazy reply, only documents and medication are reviewed (spec D45) -----
+
+
+def test_with_the_lazy_reply_only_documents_and_medicine_are_reviewed(
+    client, worker_session, fake_s3, monkeypatch
+):
+    monkeypatch.setattr(review_service.settings, "answer_mode", "lazy")
+    old = datetime.now(UTC) - timedelta(minutes=5)
+    _, _, ordinary, _ = _photo(client, worker_session, fake_s3, created=old)
+    _, _, document, _ = _photo(client, worker_session, fake_s3, created=old)
+    _, medicine_event, medicine, _ = _photo(
+        client, worker_session, fake_s3, created=old
+    )
+    with worker_session() as db:
+        db.execute(
+            update(MediaAsset)
+            .where(MediaAsset.id == document)
+            .values(trigger="document_signal")
+        )
+        db.execute(
+            update(Event)
+            .where(Event.id == medicine_event)
+            .values(metadata_={"gate_rule": "medication"})
+        )
+        db.commit()
+        pending = review_service.pending_media_ids(db, 10_000)
+    assert document in pending and medicine in pending
+    assert (
+        ordinary not in pending
+    )  # no vision call: the lazy reply looks at it if asked
+    assert not review_service.review_at_capture("salient_frame", "important_object")
+    assert review_service.review_at_capture("document_signal", "text")
+    assert review_service.review_at_capture("salient_frame", "medication")
+    monkeypatch.setattr(review_service.settings, "answer_mode", "agent")
+    assert review_service.review_at_capture("salient_frame", "important_object")
+
+
+def test_an_unreviewed_photo_is_described_by_the_glasses_detector(
+    client, worker_session, fake_s3
+):
+    _, event_id, _, _ = _photo(client, worker_session, fake_s3)
+    with worker_session() as db:
+        event = db.get(Event, event_id)
+        event.metadata_ = {"gate_rule": "important_object", "seen": ["keys", "person"]}
+        event.rendered_text, event.embedding = None, None
+        db.commit()
+        assert embedding_service.embed_events(db, [event_id]) == 1
+        sentence = db.get(Event, event_id).rendered_text
+    assert "keys" in sentence and "person" not in sentence
