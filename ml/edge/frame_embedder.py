@@ -42,6 +42,9 @@ class FrameEmbedder:
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = threads
+        # idle threads sleep instead of spinning: on the Pi the spinning threads stole the cores
+        # the next model (the object detector) needed, 243 ms alone vs ~360 ms after this one
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self.session = ort.InferenceSession(
             str(model), options, providers=["CPUExecutionProvider"]
         )
