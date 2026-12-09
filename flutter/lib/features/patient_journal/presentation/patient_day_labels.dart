@@ -9,9 +9,8 @@ import '../domain/patient_journal_data.dart';
 /// rows without a sentence, P6's answer source).
 String patientDayLabel(BuildContext context, JournalEntry e, String zone) {
   final s = AppLocalizations.of(context),
-      time = DateFormat.jm(
-        Localizations.localeOf(context).languageCode,
-      ).format(PatientTime.local(e.occurredAt, zone));
+      time = DateFormat.jm(Localizations.localeOf(context).languageCode)
+          .format(PatientTime.local(e.occurredAt, zone));
   return switch (e.type) {
     'encounter' =>
       e.person == null

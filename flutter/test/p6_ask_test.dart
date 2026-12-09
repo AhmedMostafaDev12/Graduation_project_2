@@ -247,7 +247,9 @@ void main() {
       // the first source the phone has cached: the 9:20 conversation
       expect(
         find.text(
-          language == 'en' ? 'A conversation at 9:20 AM' : 'محادثة الساعة ٩:٢٠ ص',
+          language == 'en'
+              ? 'A conversation at 9:20 AM'
+              : 'محادثة الساعة ٩:٢٠ ص',
         ),
         findsOneWidget,
       );
@@ -303,7 +305,12 @@ void main() {
       tester,
     ) async {
       final speech = FakeSpeech()..available = false;
-      await pumpP6(tester, language: language, speech: speech, ask: FakeAsk(''));
+      await pumpP6(
+        tester,
+        language: language,
+        speech: speech,
+        ask: FakeAsk(''),
+      );
       await tester.tap(find.byIcon(Icons.mic_none));
       await tester.pumpAndSettle();
       expect(find.text(s.askNoMic), findsOneWidget);
