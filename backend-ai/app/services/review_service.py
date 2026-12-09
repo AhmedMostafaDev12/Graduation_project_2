@@ -23,12 +23,11 @@ caregiver) but isn't retried. Never logs photos, faces or descriptions (AI_LAYER
 
 import logging
 import uuid
-from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
 from PIL import Image, ImageFilter
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, select
 from sqlalchemy.orm import Session
 
 from app.ai.clients.llm import LLMError
@@ -37,8 +36,6 @@ from app.ai.inference.face_onnx import FaceImageError, load_image
 from app.ai.interfaces import Face
 from app.ai.registry import get_ai
 from app.ai.review_contract import ReviewResult, normalize_ai_tags, normalize_document
-from app.config import settings
-from app.database import SessionLocal
 from app.integrations import s3
 from app.models import (
     FACE_DIM,
@@ -50,7 +47,7 @@ from app.models import (
     MediaAsset,
     PatientProfile,
 )
-from app.services import embedding_service, vision_memory
+from app.services import vision_memory
 from app.services.memory_service import cloud_allowed
 
 logger = logging.getLogger(__name__)
@@ -61,8 +58,6 @@ MAX_PHOTO_BYTES = 15 * 1024 * 1024
 MATCH_THRESHOLD = 0.40
 BLUR_MARGIN = 0.25  # grow each face box by this share, so hair and chin are covered too
 OTHER_PEOPLE_EXPIRY = timedelta(days=30)  # spec §8, D10
-ON_NEED_PER_SEARCH = 4  # D45: photos reviewed at most per search
-ON_NEED_WAIT_S = 8.0  # D45: a search waits this long for them (/assist budget: 15 s)
 
 
 # ----- blurring -----
@@ -228,72 +223,9 @@ def review_media(db: Session, media_id: uuid.UUID) -> str:
     return _apply(db, media, result, strangers, ai.vision.model_id)
 
 
-def review_at_capture(trigger: str | None, gate_rule: str | None) -> bool:
-    """Spec D45: which photos are reviewed as soon as they arrive. With photo_review "on_need",
-    only documents and medication photos, whose fields (amount, drug, dose) are wanted at once;
-    every other photo waits until a search first needs it (review_for_search)."""
-    return (
-        settings.photo_review == "eager"
-        or trigger == "document_signal"
-        or gate_rule == "medication"
-    )
-
-
-def review_for_search(
-    db: Session,
-    patient_id: uuid.UUID,
-    event_ids: list[uuid.UUID],
-    limit: int = ON_NEED_PER_SEARCH,
-    wait_s: float = ON_NEED_WAIT_S,
-) -> list[uuid.UUID]:
-    """Spec D45: photos among a search's results that were never reviewed are reviewed now, a
-    few in parallel (each in its own session), then their events are rendered and embedded
-    again so the search sees what the review found. Returns those events' ids; a review still
-    running after wait_s finishes on its own and serves the next search. A photo is reviewed
-    at most once, so it is paid for at most once."""
-    if not event_ids or not cloud_allowed(db, patient_id):
-        return []
-    rank = {event_id: i for i, event_id in enumerate(event_ids)}
-    todo = sorted(
-        db.execute(
-            select(MediaAsset.id, MediaAsset.event_id).where(
-                MediaAsset.patient_id == patient_id,
-                MediaAsset.event_id.in_(event_ids),
-                MediaAsset.status == "pending_review",
-                MediaAsset.reviewed_at.is_(None),
-                MediaAsset.deleted_at.is_(None),
-                MediaAsset.asset_type == "image",
-            )
-        ).all(),
-        key=lambda row: rank[row.event_id],
-    )[:limit]
-    if not todo:
-        return []
-
-    def one(media_id: uuid.UUID) -> str:
-        with SessionLocal() as session:
-            return review_media(session, media_id)
-
-    pool = ThreadPoolExecutor(max_workers=len(todo))
-    futures = {pool.submit(one, media_id): event_id for media_id, event_id in todo}
-    done, _ = wait(futures, timeout=wait_s)
-    pool.shutdown(wait=False)
-    changed = [
-        futures[f]
-        for f in done
-        if f.exception() is None and f.result() in ("kept", "document")
-    ]
-    if changed:
-        db.expire_all()  # the reviews committed in other sessions
-        embedding_service.embed_events(db, changed)
-    return changed
-
-
 def pending_media_ids(db: Session, limit: int = 100) -> list[uuid.UUID]:
     """Photos still waiting for review (the queueing failed, or the task died): older than
-    2 minutes, not given up on, and only for patients with the cloud consent. With
-    photo_review "on_need" (D45), only the photos reviewed at capture (documents, medication):
-    the others wait for a search on purpose."""
+    2 minutes, not given up on, and only for patients with the cloud consent."""
     consent = exists().where(
         and_(
             ConsentRecord.patient_id == MediaAsset.patient_id,
@@ -301,19 +233,18 @@ def pending_media_ids(db: Session, limit: int = 100) -> list[uuid.UUID]:
             ConsentRecord.revoked_at.is_(None),
         )
     )
-    query = select(MediaAsset.id).where(
-        MediaAsset.status == "pending_review",
-        MediaAsset.reviewed_at.is_(None),
-        MediaAsset.deleted_at.is_(None),
-        MediaAsset.asset_type == "image",
-        MediaAsset.created_at < datetime.now(UTC) - timedelta(minutes=2),
-        consent,
-    )
-    if settings.photo_review != "eager":
-        query = query.join(Event, Event.id == MediaAsset.event_id).where(
-            or_(
-                MediaAsset.trigger == "document_signal",
-                Event.metadata_["gate_rule"].astext == "medication",
+    return list(
+        db.scalars(
+            select(MediaAsset.id)
+            .where(
+                MediaAsset.status == "pending_review",
+                MediaAsset.reviewed_at.is_(None),
+                MediaAsset.deleted_at.is_(None),
+                MediaAsset.asset_type == "image",
+                MediaAsset.created_at < datetime.now(UTC) - timedelta(minutes=2),
+                consent,
             )
+            .order_by(MediaAsset.created_at)
+            .limit(limit)
         )
-    return list(db.scalars(query.order_by(MediaAsset.created_at).limit(limit)))
+    )

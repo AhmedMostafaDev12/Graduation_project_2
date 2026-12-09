@@ -27,7 +27,6 @@ Privacy: nothing is logged (search texts, names and ids are private).
 import re
 import uuid
 from collections import defaultdict
-from collections.abc import Callable
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -116,7 +115,6 @@ class MemorySearch:
         top_k: int = TOP_K,
         use_structures: bool = True,
         visual: VisualTextEmbedder | None = None,
-        review_on_need: Callable[[list[uuid.UUID]], list[uuid.UUID]] | None = None,
     ):
         self.db, self.patient_id, self.tz = db, patient_id, ZoneInfo(tz)
         self.embedder, self.top_k = embedder, top_k
@@ -124,15 +122,12 @@ class MemorySearch:
         self.use_structures = use_structures
         # None = no visual memory: the frame vectors aren't searched (D41 off)
         self.visual = visual
-        # D45: given the top result ids, reviews their never-reviewed photos and returns the
-        # events that changed; None = every photo was reviewed when it arrived (D20)
-        self.review_on_need = review_on_need
 
     async def search(self, plan: QueryPlan) -> list[Evidence]:
         # the session belongs to this thread; the loop awaits searches one at a time
         return self.search_now(plan)
 
-    def search_now(self, plan: QueryPlan, _reviewed: bool = False) -> list[Evidence]:
+    def search_now(self, plan: QueryPlan) -> list[Evidence]:
         conditions = self._filters(plan)
         tokens = words(plan.search_text)
         lines: dict[uuid.UUID, list[str]] = {}
@@ -153,15 +148,6 @@ class MemorySearch:
             )
         else:
             ranked = self._newest(conditions)
-        # photos first needed now are reviewed, then the search runs once more so their
-        # descriptions and object sightings can rank (D45)
-        if (
-            self.review_on_need
-            and plan.search_text.strip()
-            and not _reviewed
-            and self.review_on_need(ranked[: self.top_k])
-        ):
-            return self.search_now(plan, _reviewed=True)
         results = self._evidence(ranked[: self.top_k], lines)
         if not results and plan.person_ids and (plan.window_start or plan.window_end):
             return self._premise(plan)
