@@ -6,6 +6,10 @@
 	<string>Use this phone's location once to select a new saved place.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the glasses QR code or take a photo of someone who agreed to be recognized.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Hear the question you ask Remori.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turn the question you ask Remori into text.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Select photos of someone who agreed to be recognized by Remori.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

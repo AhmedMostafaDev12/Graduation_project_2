@@ -19,8 +19,16 @@ class AppLocalizationsAr extends AppLocalizations {
   String get askQuestionHint => 'أو اكتب سؤالك هنا';
 
   @override
-  String get askPending =>
-      'تسجيل الأسئلة والحصول على إجابات سيتوفران في المرحلة الثانية.';
+  String get askListening => 'بسمعك… اضغط لما تخلص';
+
+  @override
+  String get askThinking => 'بدوّر في ذكرياتك…';
+
+  @override
+  String get askFailed => 'مقدرتش أدوّر دلوقتي. جرّب تاني بعد شوية.';
+
+  @override
+  String get askNoMic => 'الميكروفون مش متاح. ممكن تكتب سؤالك.';
 
   @override
   String get authConfigurationError =>

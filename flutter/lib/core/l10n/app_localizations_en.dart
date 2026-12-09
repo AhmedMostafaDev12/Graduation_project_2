@@ -19,8 +19,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get askQuestionHint => 'Or type your question here';
 
   @override
-  String get askPending =>
-      'Recording questions and receiving answers will be available in Phase 2.';
+  String get askListening => 'I’m listening… tap when you’re done';
+
+  @override
+  String get askThinking => 'Looking through your memories…';
+
+  @override
+  String get askFailed =>
+      'I couldn’t look right now. Please try again in a little while.';
+
+  @override
+  String get askNoMic =>
+      'The microphone isn’t available. You can type your question.';
 
   @override
   String get authConfigurationError =>
