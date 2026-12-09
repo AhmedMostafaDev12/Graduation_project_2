@@ -40,7 +40,7 @@ from app.models import (
     ObjectSighting,
     Place,
 )
-from app.services import retention_service, review_service
+from app.services import embedding_service, retention_service, review_service
 from app.workers.tasks import review as review_tasks
 from tests.conftest import create_patient, image_bytes, register_and_login
 
@@ -376,6 +376,9 @@ def test_a_temporary_failure_writes_nothing(
 def test_backfill_reviews_photos_left_pending(
     client, worker_session, fake_s3, monkeypatch
 ):
+    monkeypatch.setattr(
+        review_service.settings, "photo_review", "eager"
+    )  # D20: every photo
     _use(monkeypatch, ScriptedVision(_result()))
     _, _, old, _ = _photo(
         client,
@@ -595,3 +598,82 @@ def test_a_discarded_photo_leaves_no_memory(
             ).first()
             is None
         )
+
+
+# ----- photo understanding on first need (spec D45) -----
+
+
+def test_on_need_only_documents_and_medicine_are_reviewed_without_a_question(
+    client, worker_session, fake_s3, monkeypatch
+):
+    monkeypatch.setattr(review_service.settings, "photo_review", "on_need")
+    old = datetime.now(UTC) - timedelta(minutes=5)
+    _, _, ordinary, _ = _photo(client, worker_session, fake_s3, created=old)
+    _, _, document, _ = _photo(client, worker_session, fake_s3, created=old)
+    _, medicine_event, medicine, _ = _photo(
+        client, worker_session, fake_s3, created=old
+    )
+    with worker_session() as db:
+        db.execute(
+            update(MediaAsset)
+            .where(MediaAsset.id == document)
+            .values(trigger="document_signal")
+        )
+        db.execute(
+            update(Event)
+            .where(Event.id == medicine_event)
+            .values(metadata_={"gate_rule": "medication"})
+        )
+        db.commit()
+        pending = review_service.pending_media_ids(db, 10_000)
+    assert document in pending and medicine in pending
+    assert ordinary not in pending  # waits for the first question that needs it
+    assert not review_service.review_at_capture("salient_frame", None)
+    assert review_service.review_at_capture("document_signal", None)
+    assert review_service.review_at_capture("salient_frame", "medication")
+
+
+def test_a_search_reviews_the_photos_it_first_needs_and_pays_once(
+    client, worker_session, fake_s3, monkeypatch
+):
+    vision = _use(
+        monkeypatch,
+        ScriptedVision(
+            _result(
+                tags=["keys"],
+                objects=[SeenObject(name="keys", state="on the kitchen table")],
+            )
+        ),
+    )
+    monkeypatch.setattr(review_service, "SessionLocal", worker_session)
+    patient_id, event_id, media_id, _ = _photo(client, worker_session, fake_s3)
+    with worker_session() as db:
+        assert review_service.review_for_search(db, patient_id, [event_id]) == [
+            event_id
+        ]
+        assert db.get(MediaAsset, media_id).status == "confirmed"
+        assert "keys" in db.get(Event, event_id).rendered_text  # rendered again
+        # reviewed once: the next search needing it pays nothing
+        assert review_service.review_for_search(db, patient_id, [event_id]) == []
+    assert len(vision.sent) == 1
+
+
+def test_a_photo_not_reviewed_yet_reads_as_what_the_glasses_saw(
+    client, worker_session, fake_s3
+):
+    _, event_id, _, _ = _photo(client, worker_session, fake_s3)
+    with worker_session() as db:
+        db.execute(
+            update(Event)
+            .where(Event.id == event_id)
+            .values(
+                metadata_={"seen": ["keys", "person", "dining table"]},
+                rendered_text=None,
+                embedding=None,
+            )
+        )
+        db.commit()
+        embedding_service.embed_events(db, [event_id])
+        sentence = db.get(Event, event_id).rendered_text
+    assert "keys" in sentence and "dining table" in sentence
+    assert "person" not in sentence

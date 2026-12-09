@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # AI models by profile: production | small | stub (docs/AI_LAYER.md §6, spec D37).
     # Stays "stub" until the real clients exist (Phase 7.1 on).
     ai_profile: str = "stub"
+    # When kept photos are understood by the vision model (spec D45): "on_need" reviews documents
+    # and medication photos as they arrive and every other photo the first time a search needs
+    # it; "eager" reviews every photo as it arrives (D20).
+    photo_review: str = "on_need"
     # Optional per-capability overrides, e.g. AI_LLM=fake
     ai_stt: str | None = None
     ai_text_embedder: str | None = None

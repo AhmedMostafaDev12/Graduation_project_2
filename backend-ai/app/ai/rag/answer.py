@@ -25,7 +25,9 @@ from sqlalchemy.orm import Session
 from app.ai.rag.assist_loop import Person, question_language, run_assist
 from app.ai.rag.retriever import MemorySearch
 from app.ai.registry import get_ai
+from app.config import settings
 from app.models import EnrolledPerson, PatientProfile
+from app.services import review_service
 from app.services.memory_service import cloud_allowed
 
 logger = logging.getLogger(__name__)
@@ -55,6 +57,13 @@ def _people(db: Session, patient_id: uuid.UUID) -> list[Person]:
     ]
 
 
+def _review_on_need(db: Session, patient_id: uuid.UUID):
+    """D45: with photo_review "on_need", the search reviews the photos it first needs."""
+    if settings.photo_review == "eager":
+        return None
+    return lambda event_ids: review_service.review_for_search(db, patient_id, event_ids)
+
+
 def answer(
     db: Session,
     patient_id: uuid.UUID,
@@ -76,7 +85,14 @@ def answer(
     result = asyncio.run(
         run_assist(
             ai.assist_llm,
-            MemorySearch(db, patient_id, tz, ai.text_embedder, visual=ai.visual),
+            MemorySearch(
+                db,
+                patient_id,
+                tz,
+                ai.text_embedder,
+                visual=ai.visual,
+                review_on_need=_review_on_need(db, patient_id),
+            ),
             question=question,
             asked_at=asked_at or datetime.now(UTC),
             tz=tz,
