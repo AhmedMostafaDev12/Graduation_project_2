@@ -137,20 +137,39 @@ class TextMemory:
 
 
 class Detector:
-    """A YOLO detector exported to ONNX (Ultralytics layout [1, 4 + classes, anchors], scores in 0–1)."""
+    """A YOLO detector (Ultralytics layout [4 + classes, anchors], scores in 0–1), from an ONNX
+    file or an NCNN export folder (model.ncnn.param + model.ncnn.bin). NCNN is the one for the Pi
+    (spec D43). Measured on the Pi Zero 2W, model only: ONNX Runtime 252 ms, NCNN 185 ms with
+    identical scores on 24 test frames. `bf16=True` stores the weights in bfloat16 (149 ms) but
+    moved some scores by up to 0.10, too much next to thresholds as low as 0.05: off by default."""
 
     def __init__(
         self,
         model: str | Path,
         thresholds_json: str | Path | None = None,
         imgsz: int = 320,
+        threads: int = 4,
+        bf16: bool = False,
     ):
-        import onnxruntime as ort
+        model = Path(model)
+        self.net = self.session = None
+        if model.suffix == ".onnx":
+            import onnxruntime as ort
 
-        self.session = ort.InferenceSession(
-            str(model), providers=["CPUExecutionProvider"]
-        )
-        self.input = self.session.get_inputs()[0].name
+            self.session = ort.InferenceSession(
+                str(model), providers=["CPUExecutionProvider"]
+            )
+            self.input = self.session.get_inputs()[0].name
+        else:
+            import ncnn
+
+            folder = model if model.is_dir() else model.parent
+            self.net = ncnn.Net()
+            self.net.opt.num_threads = threads
+            self.net.opt.use_bf16_storage = bf16
+            self.net.load_param(str(folder / "model.ncnn.param"))
+            self.net.load_model(str(folder / "model.ncnn.bin"))
+            self._mat = ncnn.Mat
         self.imgsz = imgsz
         self.thresholds = {}
         if thresholds_json and Path(thresholds_json).exists():
@@ -173,14 +192,15 @@ class Detector:
         canvas = np.full((self.imgsz, self.imgsz, 3), 114, np.uint8)
         top, left = (self.imgsz - nh) // 2, (self.imgsz - nw) // 2
         canvas[top : top + nh, left : left + nw] = resized
-        x = canvas.transpose(2, 0, 1)[None].astype(np.float32) / 255.0
-        out = self.session.run(None, {self.input: x})[0][0]  # [4 + classes, anchors]
+        # contiguous: NCNN reads the raw buffer, and a transposed view would give it garbage
+        x = np.ascontiguousarray(canvas.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0
+        out = self._run(x)  # [4 + classes, anchors]
         boxes, scores = out[:4].T, out[4:].T
         cls = scores.argmax(1)
         best = scores[np.arange(len(cls)), cls]
         keep = best >= min_score
         found = []
-        for (cx, cy, bw, bh), c, sc in zip(boxes[keep], cls[keep], best[keep]):
+        for (cx, cy, bw, bh), c, sc in zip(boxes[keep], cls[keep], best[keep], strict=True):
             x0, y0 = (cx - bw / 2 - left) / s, (cy - bh / 2 - top) / s
             x1, y1 = (cx + bw / 2 - left) / s, (cy + bh / 2 - top) / s
             found.append(
@@ -191,3 +211,11 @@ class Detector:
                 )
             )
         return found
+
+    def _run(self, x: np.ndarray) -> np.ndarray:
+        if self.session is not None:
+            return self.session.run(None, {self.input: x})[0][0]
+        with self.net.create_extractor() as ex:
+            ex.input("in0", self._mat(x[0]).clone())
+            _, out = ex.extract("out0")
+        return np.array(out)
