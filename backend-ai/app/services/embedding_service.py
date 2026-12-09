@@ -93,13 +93,6 @@ def render_input(db: Session, event: Event, profile: PatientProfile) -> RenderIn
     ).first()
     if media:
         tags = (media.ai_tags or {}).get("tags") or []
-        if not tags and media.reviewed_at is None:
-            # not reviewed yet (D45): what the glasses' detector saw, so text search finds it
-            tags = [
-                t
-                for t in meta.get("seen") or []
-                if isinstance(t, str) and t != "person"
-            ]
         # what the photo review saw, with its state: a name printed on a box is searchable
         seen = db.execute(
             select(MemoryEntity.name, ObjectSighting.state)

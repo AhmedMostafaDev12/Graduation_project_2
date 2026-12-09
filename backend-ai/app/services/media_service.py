@@ -139,16 +139,7 @@ def complete_upload(
         db.commit()
         # rule 1: enqueue only after the commit, so the worker finds the row
         _enqueue_thumbnail(asset.id)
-        from app.services.review_service import review_at_capture
-
-        # D45: documents and medication photos now; the others when a search first needs them
-        if (
-            asset.status == "pending_review"
-            and asset.asset_type == "image"
-            and review_at_capture(
-                data.trigger, (event.metadata_ or {}).get("gate_rule")
-            )
-        ):
+        if asset.status == "pending_review" and asset.asset_type == "image":
             _enqueue_review(asset.id)
     return UploadDone(id=upload_id, kind="media", status=asset.status)
 
