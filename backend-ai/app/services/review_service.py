@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 from PIL import Image, ImageFilter
-from sqlalchemy import and_, exists, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import Session
 
 from app.ai.clients.llm import LLMError
@@ -36,6 +36,7 @@ from app.ai.inference.face_onnx import FaceImageError, load_image
 from app.ai.interfaces import Face
 from app.ai.registry import get_ai
 from app.ai.review_contract import ReviewResult, normalize_ai_tags, normalize_document
+from app.config import settings
 from app.integrations import s3
 from app.models import (
     FACE_DIM,
@@ -223,9 +224,23 @@ def review_media(db: Session, media_id: uuid.UUID) -> str:
     return _apply(db, media, result, strangers, ai.vision.model_id)
 
 
+def review_at_capture(trigger: str | None, gate_rule: str | None) -> bool:
+    """Spec D45: which kept photos the vision model reviews as they arrive. With the lazy
+    reply, only documents and medication photos, whose fields (amount, drug, dose) the journal
+    shows; the lazy reply looks at any other photo itself when a question needs it. With the
+    agent (answer_mode "agent"), every photo, as in D20."""
+    return (
+        settings.answer_mode == "agent"
+        or trigger == "document_signal"
+        or gate_rule == "medication"
+    )
+
+
 def pending_media_ids(db: Session, limit: int = 100) -> list[uuid.UUID]:
     """Photos still waiting for review (the queueing failed, or the task died): older than
-    2 minutes, not given up on, and only for patients with the cloud consent."""
+    2 minutes, not given up on, only for patients with the cloud consent, and only photos
+    reviewed at capture (review_at_capture): with the lazy reply the others stay unreviewed
+    on purpose."""
     consent = exists().where(
         and_(
             ConsentRecord.patient_id == MediaAsset.patient_id,
@@ -233,18 +248,19 @@ def pending_media_ids(db: Session, limit: int = 100) -> list[uuid.UUID]:
             ConsentRecord.revoked_at.is_(None),
         )
     )
-    return list(
-        db.scalars(
-            select(MediaAsset.id)
-            .where(
-                MediaAsset.status == "pending_review",
-                MediaAsset.reviewed_at.is_(None),
-                MediaAsset.deleted_at.is_(None),
-                MediaAsset.asset_type == "image",
-                MediaAsset.created_at < datetime.now(UTC) - timedelta(minutes=2),
-                consent,
-            )
-            .order_by(MediaAsset.created_at)
-            .limit(limit)
-        )
+    query = select(MediaAsset.id).where(
+        MediaAsset.status == "pending_review",
+        MediaAsset.reviewed_at.is_(None),
+        MediaAsset.deleted_at.is_(None),
+        MediaAsset.asset_type == "image",
+        MediaAsset.created_at < datetime.now(UTC) - timedelta(minutes=2),
+        consent,
     )
+    if settings.answer_mode != "agent":
+        query = query.join(Event, Event.id == MediaAsset.event_id).where(
+            or_(
+                MediaAsset.trigger == "document_signal",
+                Event.metadata_["gate_rule"].astext == "medication",
+            )
+        )
+    return list(db.scalars(query.order_by(MediaAsset.created_at).limit(limit)))

@@ -15,6 +15,7 @@ from app.ai import fakes
 from app.ai.rag import answer as answer_module
 from app.ai.rag.planner import QueryPlan
 from app.ai.rag.retriever import MemorySearch, fuse, words
+from app.config import settings
 from app.models import (
     ConsentRecord,
     Encounter,
@@ -31,6 +32,12 @@ from tests.conftest import API, create_patient, pair_device, register_and_login
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 EMBED = fakes.FakeTextEmbedder()
+
+
+@pytest.fixture(autouse=True)
+def agent_mode(monkeypatch):
+    """These tests are the /assist agent's (D39); the lazy reply has tests/test_lazy_reply.py."""
+    monkeypatch.setattr(settings, "answer_mode", "agent")
 
 
 # ----- small pieces -----
